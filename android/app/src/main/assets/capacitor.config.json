@@ -1,0 +1,11 @@
+{
+	"appId": "com.gravitymaster.game",
+	"appName": "GRAVITY MASTER",
+	"webDir": "dist",
+	"backgroundColor": "#060a12",
+	"android": {
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	}
+}

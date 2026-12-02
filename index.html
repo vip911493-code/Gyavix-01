@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="GravityMstr" />
+    <meta name="screen-orientation" content="landscape" />
+    <meta name="x5-orientation" content="landscape" />
+    <meta name="x5-fullscreen" content="true" />
+    <meta name="full-screen" content="yes" />
+    <meta name="theme-color" content="#070b1f" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>GRAVITY MASTER — 3D Gravity Puzzle Adventure</title>
+    <meta name="description" content="Control gravity in four directions to walk on floors, walls, and ceilings in GRAVITY MASTER, a 3D sci-fi puzzle adventure." />
+    <meta property="og:title" content="GRAVITY MASTER — 3D Gravity Puzzle Adventure" />
+    <meta property="og:description" content="Control gravity in four directions to walk on floors, walls, and ceilings in GRAVITY MASTER." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        overscroll-behavior: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+      }
+      canvas { display: block; touch-action: none; }
+      button, [role="button"], .btn { touch-action: manipulation; pointer-events: auto; cursor: pointer; }
+
+      /* Landscape (or already rotated): game fills the screen normally */
+      #gameRoot {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        overflow: hidden;
+      }
+
+      /* Portrait: rotate the whole game 90deg so it always looks landscape */
+      @media (orientation: portrait) {
+        #gameRoot {
+          width: 100vh;
+          width: 100dvh;
+          height: 100vw;
+          transform-origin: top left;
+          transform: rotate(90deg) translateY(-100%);
+        }
+      }
+
+      /* Start / resume screen */
+      #startOverlay {
+        position: absolute;
+        inset: 0;
+        z-index: 100000;
+        background: #070b1f;
+        color: #fff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        font-family: sans-serif;
+        text-align: center;
+      }
+      #startOverlay.hidden { display: none !important; pointer-events: none !important; }
+      #startOverlay .title { font-size: 28px; font-weight: bold; letter-spacing: 3px; margin-bottom: 18px; }
+      #startOverlay .startBtn {
+        padding: 14px 40px;
+        border-radius: 14px;
+        background: linear-gradient(#ffd400, #ff9d00);
+        color: #000;
+        font-size: 20px;
+        font-weight: bold;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      #startOverlay .hint { opacity: .7; margin-top: 14px; font-size: 14px; }
+    </style>
+  </head>
+  <body class="bg-[#060a12] text-slate-100 overflow-hidden select-none">
+    <div id="gameRoot">
+      <!-- Start screen (inside gameRoot so it rotates too) -->
+      <div id="startOverlay">
+        <div class="title">GRAVYYX</div>
+        <div class="startBtn" id="startBtn" role="button" tabindex="0">TAP TO START</div>
+        <div class="hint">Fullscreen landscape mode</div>
+      </div>
+
+      <div id="root"></div>
+    </div>
+
+    <script type="module" src="/src/main.tsx"></script>
+    <script>
+      (function () {
+        var startOverlay = document.getElementById("startOverlay");
+        var startBtn = document.getElementById("startBtn");
+
+        // ---- Make the game think the screen is landscape when forced-rotated ----
+        function isPortrait() {
+          return window.matchMedia("(orientation: portrait)").matches;
+        }
+        var realW = Object.getOwnPropertyDescriptor(Window.prototype, "innerWidth") ||
+                    Object.getOwnPropertyDescriptor(window, "innerWidth");
+        var realH = Object.getOwnPropertyDescriptor(Window.prototype, "innerHeight") ||
+                    Object.getOwnPropertyDescriptor(window, "innerHeight");
+        function getW() { return realW && realW.get ? realW.get.call(window) : document.documentElement.clientWidth; }
+        function getH() { return realH && realH.get ? realH.get.call(window) : document.documentElement.clientHeight; }
+        try {
+          Object.defineProperty(window, "innerWidth",  { configurable: true, get: function () { return isPortrait() ? getH() : getW(); } });
+          Object.defineProperty(window, "innerHeight", { configurable: true, get: function () { return isPortrait() ? getW() : getH(); } });
+        } catch (e) { console.log("innerWidth override failed:", e); }
+
+        function isFullscreen() {
+          return !!(document.fullscreenElement || document.webkitFullscreenElement);
+        }
+
+        // ---- Debounced resize so the game re-layouts once ----
+        var resizeTimer = null;
+        function fireResizeOnce() {
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(function () {
+            window.dispatchEvent(new Event("resize"));
+          }, 250);
+        }
+
+        // ---- Fullscreen + real landscape lock (works on Chrome Android, published link) ----
+        function goFullscreenLandscape() {
+          var el = document.documentElement;
+          var p;
+          try {
+            if (!isFullscreen()) {
+              if (el.requestFullscreen) p = el.requestFullscreen({ navigationUI: "hide" });
+              else if (el.webkitRequestFullscreen) p = el.webkitRequestFullscreen();
+            }
+          } catch (e) { console.log("Fullscreen error:", e); }
+
+          Promise.resolve(p).catch(function () {}).then(function () {
+            try {
+              if (
+                document.documentElement.dataset.preferLandscape !== "false" &&
+                screen.orientation &&
+                screen.orientation.lock
+              ) {
+                return screen.orientation.lock("landscape").catch(function () {});
+              }
+            } catch (e) {}
+          }).then(fireResizeOnce);
+        }
+        window.goFullscreenLandscape = goFullscreenLandscape;
+
+        // ---- Start: hide overlay first, then request fullscreen ----
+        function onStart(e) {
+          if (e) e.preventDefault();
+          startOverlay.classList.add("hidden");
+          goFullscreenLandscape();
+          try {
+            if ("wakeLock" in navigator) navigator.wakeLock.request("screen").catch(function () {});
+          } catch (err) {}
+        }
+        startBtn.addEventListener("click", onStart);
+        window.addEventListener("keydown", function (e) {
+          if (!startOverlay.classList.contains("hidden") && (e.code === "Enter" || e.code === "Space")) {
+            e.preventDefault();
+            e.stopPropagation();
+            onStart(e);
+          }
+        }, true);
+
+        // ---- Leaving fullscreen shows the resume screen ----
+        function onFsChange() {
+          if (!isFullscreen()) {
+            if (window.__manualFullscreenExit) {
+              window.__manualFullscreenExit = false;
+            } else if (document.documentElement.dataset.autoFullscreen !== "false") {
+              startBtn.textContent = "TAP TO RESUME";
+              startOverlay.classList.remove("hidden");
+            }
+          }
+          fireResizeOnce();
+        }
+        document.addEventListener("fullscreenchange", onFsChange);
+        document.addEventListener("webkitfullscreenchange", onFsChange);
+
+        // ---- Orientation / viewport changes ----
+        window.addEventListener("orientationchange", fireResizeOnce);
+        window.addEventListener("resize", function () {});
+        if (window.visualViewport) window.visualViewport.addEventListener("resize", fireResizeOnce);
+        document.addEventListener("visibilitychange", function () {
+          if (!document.hidden) fireResizeOnce();
+        });
+
+        // ---- Block browser gestures that glitch the game ----
+        document.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+        document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+        document.addEventListener("dblclick", function (e) { e.preventDefault(); });
+        document.addEventListener("touchmove", function (e) {
+          var target = e.target;
+          if (
+            e.touches.length > 1 ||
+            (target &&
+              (target.tagName === "CANVAS" ||
+                (target.closest && target.closest('[data-joystick="true"]'))))
+          ) {
+            e.preventDefault();
+          }
+        }, { passive: false });
+
+        // ---- Helper: multi-touch safe hold button (UP / DN / LT / RT / JUMP / DASH) ----
+        window.bindHold = function (el, onDown, onUp) {
+          if (!el) return;
+          var active = false;
+          el.addEventListener("pointerdown", function (e) {
+            e.preventDefault();
+            active = true;
+            try { el.setPointerCapture(e.pointerId); } catch (err) {}
+            if (onDown) onDown(e);
+          });
+          function release(e) {
+            if (!active) return;
+            active = false;
+            if (onUp) onUp(e);
+          }
+          el.addEventListener("pointerup", release);
+          el.addEventListener("pointercancel", release);
+          el.addEventListener("lostpointercapture", release);
+        };
+
+        fireResizeOnce();
+      })();
+    </script>
+  </body>
+</html>
